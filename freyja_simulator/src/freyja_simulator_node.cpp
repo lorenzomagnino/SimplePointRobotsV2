@@ -77,7 +77,12 @@ class FreyjaSimulator : public rclcpp::Node
 
   // global visualization obstacles
   std::vector<double> obst_pos_list_;
+  std::vector<double> obst_radius_list_;
+  std::vector<double> obst_height_list_;
   visualization_msgs::msg::MarkerArray obst_markers_;
+  double robot_marker_radius_;
+  double robot_marker_height_;
+  std::vector<double> robot_marker_color_;
 
   std::unique_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;
   std::vector<rclcpp::Subscription<CTRLDebug>::SharedPtr> ctrl_subs_;
@@ -130,7 +135,12 @@ FreyjaSimulator::FreyjaSimulator() : Node( "freyja_sim" )
   declare_parameter<std::vector<double>>( "team_color", std::vector<double>({1.0, 0.0, 0.0}) );
   declare_parameter<int>( "team_id", 0 );
 
-  declare_parameter<std::vector<double>>( "obst_pos_list", std::vector<double>({-1.0}) );
+  declare_parameter<std::vector<double>>( "obst_pos_list", std::vector<double>({}) );
+  declare_parameter<std::vector<double>>( "obst_radius_list", std::vector<double>({}) );
+  declare_parameter<std::vector<double>>( "obst_height_list", std::vector<double>({}) );
+  declare_parameter<double>( "robot_marker_radius", 0.05 );
+  declare_parameter<double>( "robot_marker_height", 0.05 );
+  declare_parameter<std::vector<double>>( "robot_marker_color", std::vector<double>({0.0, 0.36, 0.36}) );
   declare_parameter<bool>( "enable_collisions", false );
   declare_parameter<bool>( "enable_downwash", false );
   declare_parameter<bool>( "publish_gt_curstate", false );
@@ -149,6 +159,11 @@ FreyjaSimulator::FreyjaSimulator() : Node( "freyja_sim" )
   get_parameter( "sim_rate", refresh_rate );
   get_parameter( "topic_rate", topic_rate );
   get_parameter( "obst_pos_list", obst_pos_list_ );
+  get_parameter( "obst_radius_list", obst_radius_list_ );
+  get_parameter( "obst_height_list", obst_height_list_ );
+  get_parameter( "robot_marker_radius", robot_marker_radius_ );
+  get_parameter( "robot_marker_height", robot_marker_height_ );
+  get_parameter( "robot_marker_color", robot_marker_color_ );
   get_parameter( "enable_collisions", enable_collisions_ );
   get_parameter( "enable_downwash", enable_downwash_ );
   get_parameter( "publish_gt_curstate", publish_gt_curstate_ );
@@ -332,6 +347,29 @@ void FreyjaSimulator::rendering_setup()
   get_parameter( "team_color", marker_rgb );
   get_parameter( "team_id", team_id );
 
+  visualization_msgs::msg::Marker robot_marker;
+  robot_marker.header.stamp = now();
+  robot_marker.ns = "robot_footprint";
+  robot_marker.type = visualization_msgs::msg::Marker::CYLINDER;
+  robot_marker.action = visualization_msgs::msg::Marker::ADD;
+  robot_marker.pose.position.x = 0.0;
+  robot_marker.pose.position.y = 0.0;
+  robot_marker.pose.position.z = -robot_marker_height_/2.0;
+  robot_marker.pose.orientation.w = 1.0;
+  robot_marker.scale.x = robot_marker_radius_*2.0;
+  robot_marker.scale.y = robot_marker_radius_*2.0;
+  robot_marker.scale.z = robot_marker_height_;
+  robot_marker.color.a = 0.9;
+  robot_marker.color.r = robot_marker_color_.size() > 0 ? robot_marker_color_[0] : 0.0;
+  robot_marker.color.g = robot_marker_color_.size() > 1 ? robot_marker_color_[1] : 0.36;
+  robot_marker.color.b = robot_marker_color_.size() > 2 ? robot_marker_color_[2] : 0.36;
+  for( unsigned int idx=0; idx<robots_.size(); idx++ )
+  {
+    robot_marker.header.frame_id = robots_[idx]->name_;
+    robot_marker.id = 2000 + int(idx);
+    robot_markers_.markers.push_back( robot_marker );
+  }
+
   if( enable_downwash_ )
   {
     float dw_length = 2.5;   // metres
@@ -352,24 +390,31 @@ void FreyjaSimulator::rendering_setup()
     }
   }
   // set up visualization for obstacles
-  if( obst_pos_list_.size()%2 != 0 )
-    printf( "WARN: Obstacles list must be even sized: [x1 y1 x2 y2 ..]. Skipping!\n" );
+  if( obst_pos_list_.size()%3 != 0 )
+    printf( "WARN: Obstacles list must be a multiple of 3: [x1 y1 z1 x2 y2 z2 ..]. Skipping!\n" );
   else
   {
     std::cout << std::endl;
     visualization_msgs::msg::Marker ob;
     ob.color.a = 0.42;
     ob.color.r = ob.color.g = ob.color.b = 0.8;
-    ob.scale.x = ob.scale.y = ob.scale.z = 0.5;
+    ob.ns = "obstacles";
+    ob.action = visualization_msgs::msg::Marker::ADD;
     ob.header.frame_id = "map_ned";
     ob.header.stamp = now();
     ob.type = visualization_msgs::msg::Marker::CYLINDER;
     ob.id = 100;
-    for( unsigned int idx=0; idx<obst_pos_list_.size(); idx+=2 )
+    unsigned int obst_count = obst_pos_list_.size()/3;
+    for( unsigned int idx=0; idx<obst_count; idx++ )
     {
-      ob.pose.position.x = obst_pos_list_[idx];
-      ob.pose.position.y = obst_pos_list_[idx+1];
-      ob.pose.position.z = -0.25;
+      double radius = idx < obst_radius_list_.size() ? obst_radius_list_[idx] : 0.15;
+      double height = idx < obst_height_list_.size() ? obst_height_list_[idx] : 0.05;
+      ob.scale.x = radius*2.0;
+      ob.scale.y = radius*2.0;
+      ob.scale.z = height;
+      ob.pose.position.x = obst_pos_list_[3*idx];
+      ob.pose.position.y = obst_pos_list_[3*idx+1];
+      ob.pose.position.z = obst_pos_list_[3*idx+2] - height/2.0;
       ob.pose.orientation.w = 1.0;
       ob.id++;
       obst_markers_.markers.push_back( ob );
